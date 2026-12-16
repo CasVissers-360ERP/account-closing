@@ -462,6 +462,12 @@ the entry has a <em>Product Value</em> button. The stock closing has no
 revaluation line: the change is already in the stock valuation balance.
 Without a revaluation account no entry is posted and the change goes to
 stock variation at the closing, as in standard.</p>
+<p>For real-time products Odoo also corrects the journal entries of the
+stock moves themselves, when their location has a valuation account
+(inventory adjustments, production). The revaluation only posts what
+those entries leave: an <em>Adjust Valuation</em> of an inventory gain is
+booked completely on the account of the location, so its <em>Inventory
+Impact</em> is 0 and it has no revaluation entry.</p>
 <p>A move correction or a lot cost change counts in the inventory value
 from the date of the move (a standard-cost lot at every date), but its
 entry is dated at the change: a closing dated before the change and made

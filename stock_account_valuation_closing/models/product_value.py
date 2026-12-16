@@ -33,6 +33,9 @@ class ProductValue(models.Model):
         right before. For a lot that is the value of the lot (Odoo only replays
         that lot); for a move the value of the product, so move corrections are
         created one by one.
+
+        Odoo corrects the journal entries of real-time moves itself: what that
+        posts on stock valuation is no longer to be posted by the revaluation.
         """
         if sum(1 for vals in vals_list if self._needs_value_snapshot(vals)) > 1 and (
             any(vals.get("move_id") for vals in vals_list)
@@ -60,6 +63,9 @@ class ProductValue(models.Model):
         value_before = self._get_inventory_value_snapshot(
             [vals_list[index] for index in snapshot_indexes]
         )
+        posted_before = [
+            self._get_posted_valuation(vals_list[index]) for index in snapshot_indexes
+        ]
         records = super(
             ProductValue, self.with_context(**{DEFER_ENTRIES: True})
         ).create(vals_list)
@@ -67,11 +73,14 @@ class ProductValue(models.Model):
             value_after = self._get_inventory_value_snapshot(
                 [vals_list[index] for index in snapshot_indexes]
             )
-            for index, before, after in zip(
-                snapshot_indexes, value_before, value_after, strict=True
+            for index, before, after, posted in zip(
+                snapshot_indexes, value_before, value_after, posted_before, strict=True
             ):
                 record = records[index]
-                record.revaluation_amount = record.currency_id.round(after - before)
+                posted = self._get_posted_valuation(vals_list[index]) - posted
+                record.revaluation_amount = record.currency_id.round(
+                    after - before - posted
+                )
         for index, record in enumerate(records):
             if "revaluation_amount" not in vals_list[index] and (
                 index not in snapshot_indexes
@@ -312,6 +321,29 @@ class ProductValue(models.Model):
             record.invalidate_recordset(["total_value"])
             values.append(record)
         return [record.total_value for record in values]
+
+    @api.model
+    def _get_posted_valuation(self, vals):
+        """Posted balance of the product of a move on its stock valuation account."""
+        if not vals.get("move_id"):
+            return 0.0
+        move = self.env["stock.move"].sudo().browse(vals["move_id"])
+        product = move.product_id.with_company(move.company_id)
+        account = product._get_product_accounts()["stock_valuation"]
+        return (
+            self.env["account.move.line"]
+            .sudo()
+            ._read_group(
+                [
+                    ("account_id", "=", account.id),
+                    ("product_id", "=", product.id),
+                    ("company_id", "=", move.company_id.id),
+                    ("parent_state", "=", "posted"),
+                ],
+                aggregates=["balance:sum"],
+            )[0][0]
+            or 0.0
+        )
 
     def _is_cost_update(self):
         """A cost update of the whole product (not of a move or a lot), whose
