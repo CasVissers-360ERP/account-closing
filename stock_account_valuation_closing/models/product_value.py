@@ -129,17 +129,19 @@ class ProductValue(models.Model):
     def action_create_or_update_account_moves(self):
         """Odoo posts and updates the entries of product values itself once
         odoo/odoo#284174 is merged: real-time only, on stock variation, for the
-        valuation adjustment of Odoo. A revaluation of a category with a
-        revaluation account keeps the entry of this module: on that account, for
-        the inventory impact, also for periodic products.
+        valuation adjustment of Odoo. Leave the product values of a category
+        with a revaluation account out of that: create() and write() of this
+        module post and update their entries.
 
-        Not called before that pull request: this module posts its entries from
-        create() and write().
+        Odoo calls this on every write, also of a description or when it replays
+        the valuation. Nothing is posted here, because a product value without
+        entry may be older than the revaluation account: its impact is already
+        in a stock closing.
+
+        Not called before that pull request.
         """
-        own = self.filtered(lambda pv: pv._get_revaluation_account())
-        if not self.env.context.get(DEFER_ENTRIES):
-            own._sync_revaluation_moves()
-        return super(ProductValue, self - own).action_create_or_update_account_moves()
+        others = self.filtered(lambda pv: not pv._get_revaluation_account())
+        return super(ProductValue, others).action_create_or_update_account_moves()
 
     def _sync_revaluation_moves(self):
         """Post or update the journal entry of each revaluation.
